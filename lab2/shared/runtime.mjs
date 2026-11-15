@@ -1,0 +1,32 @@
+import { readFile } from 'node:fs/promises';
+import { createPool, migrate } from './db.mjs';
+import { createApp, finishApp } from './http.mjs';
+import { Broker } from './broker.mjs';
+import { outboxSchema, startOutbox } from './outbox.mjs';
+import { log } from './log.mjs';
+
+export async function startService({ schemaUrl, routes, consumer, publisher = false }) {
+  const pool = createPool();
+  await migrate(pool, await readFile(schemaUrl, 'utf8') + (publisher ? outboxSchema : ''));
+  const broker = consumer || publisher ? new Broker(consumer?.queue, event => consumer.handle(pool, event)) : null;
+  broker?.start();
+  const stopOutbox = publisher ? startOutbox(pool, broker) : null;
+  const app = createApp(pool, broker);
+  routes(app, pool);
+  finishApp(app);
+  const server = app.listen(Number(process.env.PORT || 3000), '0.0.0.0', () => log('HTTP server listening'));
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
+    log('Graceful shutdown started');
+    const deadline = setTimeout(() => process.exit(1), 10000).unref();
+    await new Promise(resolve => server.close(resolve));
+    if (stopOutbox) await stopOutbox();
+    if (broker) await broker.stop();
+    await pool.end();
+    clearTimeout(deadline);
+  };
+  process.on('SIGTERM', () => void shutdown());
+  process.on('SIGINT', () => void shutdown());
+}

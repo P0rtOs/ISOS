@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS transaction_projection (
+  id UUID PRIMARY KEY, user_id UUID NOT NULL, version INTEGER NOT NULL,
+  type TEXT NOT NULL, amount NUMERIC(12,2) NOT NULL, date DATE NOT NULL, deleted BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS projection_user_date ON transaction_projection(user_id,date);
+CREATE TABLE IF NOT EXISTS processed_events (event_id UUID PRIMARY KEY, processed_at TIMESTAMPTZ NOT NULL DEFAULT now());

@@ -1,0 +1,189 @@
+name: ${COMPOSE_PROJECT_NAME:-budgetflow-lab2}
+
+x-node: &node
+  restart: unless-stopped
+  init: true
+  networks: [backend]
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 5s
+    timeout: 4s
+    retries: 20
+    start_period: 15s
+
+x-environment: &environment
+  NODE_ENV: production
+  PORT: "3000"
+  PGHOST: postgres
+  PGPORT: "5432"
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:?Run scripts/setup.ps1}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run scripts/setup.ps1}
+
+services:
+  traefik:
+    image: traefik:v3.7.16
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=${COMPOSE_PROJECT_NAME:-budgetflow-lab2}-backend
+      - --entrypoints.web.address=:80
+      - --api.dashboard=true
+      - --api.insecure=true
+      - --ping=true
+      - --accesslog=true
+      - --accesslog.format=json
+      - --log.format=json
+    ports:
+      - 127.0.0.1:${GATEWAY_PORT:-8080}:80
+      - 127.0.0.1:${TRAEFIK_DASHBOARD_PORT:-8081}:8080
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD, traefik, healthcheck, --ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres:
+    image: postgres:17.11-alpine3.23
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup.ps1}
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD:?Run scripts/setup.ps1}
+      TRANSACTIONS_DB_PASSWORD: ${TRANSACTIONS_DB_PASSWORD:?Run scripts/setup.ps1}
+      BUDGETS_DB_PASSWORD: ${BUDGETS_DB_PASSWORD:?Run scripts/setup.ps1}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Run scripts/setup.ps1}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?Run scripts/setup.ps1}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d postgres && psql -U postgres -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='notifications_db'\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:4.3.6-management-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Run scripts/setup.ps1}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run scripts/setup.ps1}
+    ports:
+      - 127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  user-service:
+    <<: *node
+    build: { context: ., dockerfile: services/user-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: user-service
+      API_PREFIX: users
+      PGDATABASE: users_db
+      PGUSER: users_app
+      PGPASSWORD: ${USERS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.users.rule: PathPrefix(`/api/users`)
+      traefik.http.routers.users.entrypoints: web
+      traefik.http.services.users.loadbalancer.server.port: "3000"
+      traefik.http.services.users.loadbalancer.healthcheck.path: /health
+
+  transaction-service:
+    <<: *node
+    build: { context: ., dockerfile: services/transaction-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: transaction-service
+      API_PREFIX: transactions
+      PGDATABASE: transactions_db
+      PGUSER: transactions_app
+      PGPASSWORD: ${TRANSACTIONS_DB_PASSWORD}
+      USER_SERVICE_URL: http://user-service:3000
+      USER_SERVICE_TIMEOUT_MS: "3000"
+      SAGA_TIMEOUT_MS: ${SAGA_TIMEOUT_MS:-15000}
+      SAGA_DEMO_FAILURES_ENABLED: ${SAGA_DEMO_FAILURES_ENABLED:-true}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.transactions.rule: PathPrefix(`/api/transactions`) || PathPrefix(`/api/categories`)
+      traefik.http.routers.transactions.entrypoints: web
+      traefik.http.services.transactions.loadbalancer.server.port: "3000"
+      traefik.http.services.transactions.loadbalancer.healthcheck.path: /health
+
+  budget-service:
+    <<: *node
+    build: { context: ., dockerfile: services/budget-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: budget-service
+      API_PREFIX: budgets
+      PGDATABASE: budgets_db
+      PGUSER: budgets_app
+      PGPASSWORD: ${BUDGETS_DB_PASSWORD}
+      SAGA_DEMO_FAILURES_ENABLED: ${SAGA_DEMO_FAILURES_ENABLED:-true}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.budgets.rule: PathPrefix(`/api/budgets`)
+      traefik.http.routers.budgets.entrypoints: web
+      traefik.http.services.budgets.loadbalancer.server.port: "3000"
+      traefik.http.services.budgets.loadbalancer.healthcheck.path: /health
+
+  analytics-service:
+    <<: *node
+    build: { context: ., dockerfile: services/analytics-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: analytics-service
+      API_PREFIX: analytics
+      PGDATABASE: analytics_db
+      PGUSER: analytics_app
+      PGPASSWORD: ${ANALYTICS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.analytics.rule: PathPrefix(`/api/analytics`)
+      traefik.http.routers.analytics.entrypoints: web
+      traefik.http.services.analytics.loadbalancer.server.port: "3000"
+      traefik.http.services.analytics.loadbalancer.healthcheck.path: /health
+
+  notification-service:
+    <<: *node
+    build: { context: ., dockerfile: services/notification-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: notification-service
+      API_PREFIX: notifications
+      PGDATABASE: notifications_db
+      PGUSER: notifications_app
+      PGPASSWORD: ${NOTIFICATIONS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.notifications.rule: PathPrefix(`/api/notifications`)
+      traefik.http.routers.notifications.entrypoints: web
+      traefik.http.services.notifications.loadbalancer.server.port: "3000"
+      traefik.http.services.notifications.loadbalancer.healthcheck.path: /health
+
+networks:
+  backend:
+    name: ${COMPOSE_PROJECT_NAME:-budgetflow-lab2}-backend
+volumes:
+  postgres-data:
+  rabbitmq-data:

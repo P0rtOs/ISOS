@@ -1,0 +1,20 @@
+{
+  "name": "budgetflow-lab2",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "services/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.mjs",
+    "demo": "node scripts/demo.mjs",
+    "test:scale": "node scripts/scale.mjs",
+    "test:resilience": "node scripts/resilience.mjs"
+  }
+}

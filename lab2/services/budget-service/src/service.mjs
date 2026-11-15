@@ -1,0 +1,40 @@
+import * as v from '../../../shared/validation.mjs';
+import { transaction } from '../../../shared/db.mjs';
+import { enqueue } from '../../../shared/outbox.mjs';
+import { log } from '../../../shared/log.mjs';
+import * as repository from './repository.mjs';
+
+async function recalculate(client, userId) {
+  for (const row of await repository.refresh(client, userId)) {
+    const data = { budgetId: row.id, userId: row.userId, month: row.month, currency: row.currency,
+      spent: row.spent, totalLimit: row.totalLimit, usagePercent: row.usagePercent };
+    if (row.hit80 && !row.notified_80) await enqueue(client, 'BudgetThresholdReached', 'budget.threshold.reached', { ...data, threshold: 80 });
+    if (row.hit100 && !row.notified_100) await enqueue(client, 'BudgetThresholdReached', 'budget.threshold.reached', { ...data, threshold: 100 });
+    if (row.exceeded && !row.notified_exceeded) await enqueue(client, 'BudgetLimitExceeded', 'budget.limit.exceeded', { ...data, threshold: 100 });
+    await repository.markThresholds(client, row);
+    log('Budget usage updated', { userId, month: row.month, spent: row.spent, usagePercent: row.usagePercent });
+  }
+}
+export async function create(pool, input) {
+  v.fields(input, ['userId', 'month', 'totalLimit', 'currency']);
+  const value = { userId: v.uuid(input.userId, 'userId'), month: v.month(input.month), totalLimit: v.money(input.totalLimit, 'totalLimit'), currency: v.currency(input.currency) };
+  return transaction(pool, async client => {
+    await repository.lockUser(client, value.userId);
+    await repository.create(client, value);
+    await recalculate(client, value.userId);
+    return repository.find(client, value.userId, value.month);
+  });
+}
+export async function find(pool, userId, month) {
+  const value = await repository.find(pool, v.uuid(userId, 'userId'), v.month(month));
+  if (!value) throw new v.HttpError(404, 'Budget not found');
+  return value;
+}
+export async function handle(pool, event) {
+  const data = v.transactionEvent(event);
+  await transaction(pool, async client => {
+    await repository.lockUser(client, data.userId);
+    if (await repository.applyEvent(client, event)) await recalculate(client, data.userId);
+    else log('Duplicate or stale transaction event ignored', { eventId: event.eventId, transactionId: data.transactionId });
+  });
+}

@@ -1,0 +1,14 @@
+# Local credentials; keep configuration templates in version control.
+.env
+.env.*
+!.env.example
+
+# Installed dependencies and generated test/demo artifacts.
+node_modules/
+.runtime/
+coverage/
+*.log
+
+# Local operating system files.
+.DS_Store
+Thumbs.db
