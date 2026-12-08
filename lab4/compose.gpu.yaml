@@ -1,0 +1,4 @@
+# Optional NVIDIA acceleration. The base Compose file also works on CPU.
+services:
+  ollama:
+    gpus: all

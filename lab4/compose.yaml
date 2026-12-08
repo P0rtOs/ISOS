@@ -1,0 +1,307 @@
+name: ${COMPOSE_PROJECT_NAME:-budgetflow-lab4}
+
+x-node: &node
+  restart: unless-stopped
+  init: true
+  networks: [backend]
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 5s
+    timeout: 4s
+    retries: 20
+    start_period: 15s
+
+x-environment: &environment
+  NODE_ENV: production
+  PORT: "3000"
+  PGHOST: postgres
+  PGPORT: "5432"
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:?Run scripts/setup.ps1}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run scripts/setup.ps1}
+
+x-integration-environment: &integration-environment
+  LAB4_ACCESS_TOKEN: ${LAB4_ACCESS_TOKEN:?Run scripts/setup.ps1}
+  BUDGETFLOW_BASE_URL: http://traefik
+  LAB4_HTTP_TIMEOUT_MS: ${LAB4_HTTP_TIMEOUT_MS:-5000}
+  LAB4_PROJECTION_TIMEOUT_MS: ${LAB4_PROJECTION_TIMEOUT_MS:-20000}
+  PORT: "3000"
+
+services:
+  traefik:
+    image: traefik:v3.7.16
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - "--providers.docker.constraints=Label(`com.docker.compose.project`, `budgetflow-lab4`)"
+      - --providers.docker.network=${COMPOSE_PROJECT_NAME:-budgetflow-lab4}-backend
+      - --entrypoints.web.address=:80
+      - --api.dashboard=true
+      - --api.insecure=true
+      - --ping=true
+      - --accesslog=true
+      - --accesslog.format=json
+      - --log.format=json
+    ports:
+      - 127.0.0.1:${GATEWAY_PORT:-8280}:80
+      - 127.0.0.1:${TRAEFIK_DASHBOARD_PORT:-8281}:8080
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD, traefik, healthcheck, --ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres:
+    image: postgres:17.11-alpine3.23
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup.ps1}
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD:?Run scripts/setup.ps1}
+      TRANSACTIONS_DB_PASSWORD: ${TRANSACTIONS_DB_PASSWORD:?Run scripts/setup.ps1}
+      BUDGETS_DB_PASSWORD: ${BUDGETS_DB_PASSWORD:?Run scripts/setup.ps1}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Run scripts/setup.ps1}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?Run scripts/setup.ps1}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d postgres && psql -U postgres -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='notifications_db'\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:4.3.6-management-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Run scripts/setup.ps1}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run scripts/setup.ps1}
+    ports:
+      - 127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15674}:15672
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  user-service:
+    <<: *node
+    build: { context: ., dockerfile: services/user-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: user-service
+      API_PREFIX: users
+      PGDATABASE: users_db
+      PGUSER: users_app
+      PGPASSWORD: ${USERS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.users.rule: PathPrefix(`/api/users`)
+      traefik.http.routers.users.entrypoints: web
+      traefik.http.services.users.loadbalancer.server.port: "3000"
+      traefik.http.services.users.loadbalancer.healthcheck.path: /health
+
+  transaction-service:
+    <<: *node
+    build: { context: ., dockerfile: services/transaction-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: transaction-service
+      API_PREFIX: transactions
+      PGDATABASE: transactions_db
+      PGUSER: transactions_app
+      PGPASSWORD: ${TRANSACTIONS_DB_PASSWORD}
+      USER_SERVICE_URL: http://user-service:3000
+      USER_SERVICE_TIMEOUT_MS: "3000"
+      SAGA_TIMEOUT_MS: ${SAGA_TIMEOUT_MS:-15000}
+      SAGA_DEMO_FAILURES_ENABLED: ${SAGA_DEMO_FAILURES_ENABLED:-true}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.transactions.rule: PathPrefix(`/api/transactions`) || PathPrefix(`/api/categories`)
+      traefik.http.routers.transactions.entrypoints: web
+      traefik.http.services.transactions.loadbalancer.server.port: "3000"
+      traefik.http.services.transactions.loadbalancer.healthcheck.path: /health
+
+  budget-service:
+    <<: *node
+    build: { context: ., dockerfile: services/budget-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: budget-service
+      API_PREFIX: budgets
+      PGDATABASE: budgets_db
+      PGUSER: budgets_app
+      PGPASSWORD: ${BUDGETS_DB_PASSWORD}
+      SAGA_DEMO_FAILURES_ENABLED: ${SAGA_DEMO_FAILURES_ENABLED:-true}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.budgets.rule: PathPrefix(`/api/budgets`)
+      traefik.http.routers.budgets.entrypoints: web
+      traefik.http.services.budgets.loadbalancer.server.port: "3000"
+      traefik.http.services.budgets.loadbalancer.healthcheck.path: /health
+
+  analytics-service:
+    <<: *node
+    build: { context: ., dockerfile: services/analytics-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: analytics-service
+      API_PREFIX: analytics
+      PGDATABASE: analytics_db
+      PGUSER: analytics_app
+      PGPASSWORD: ${ANALYTICS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.analytics.rule: PathPrefix(`/api/analytics`)
+      traefik.http.routers.analytics.entrypoints: web
+      traefik.http.services.analytics.loadbalancer.server.port: "3000"
+      traefik.http.services.analytics.loadbalancer.healthcheck.path: /health
+
+  notification-service:
+    <<: *node
+    build: { context: ., dockerfile: services/notification-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: notification-service
+      API_PREFIX: notifications
+      PGDATABASE: notifications_db
+      PGUSER: notifications_app
+      PGPASSWORD: ${NOTIFICATIONS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.notifications.rule: PathPrefix(`/api/notifications`)
+      traefik.http.routers.notifications.entrypoints: web
+      traefik.http.services.notifications.loadbalancer.server.port: "3000"
+      traefik.http.services.notifications.loadbalancer.healthcheck.path: /health
+
+  llm-client:
+    build: { context: ., dockerfile: integrations/Dockerfile }
+    command: [node, integrations/llm-client/server.mjs]
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:8300:3000"]
+    environment:
+      <<: *integration-environment
+      SERVICE_NAME: llm-client
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct-2507-q4_K_M}
+      OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-120000}
+      OLLAMA_CONTEXT_TOKENS: ${OLLAMA_CONTEXT_TOKENS:-8192}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      LLM_PROMPT_MODE: ${LLM_PROMPT_MODE:-non-reasoning}
+      LLM_MAX_MODEL_CALLS: ${LLM_MAX_MODEL_CALLS:-6}
+      LLM_MAX_TOOL_CALLS: ${LLM_MAX_TOOL_CALLS:-8}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-1200}
+      LLM_MAX_TOTAL_TOKENS: ${LLM_MAX_TOTAL_TOKENS:-16000}
+      LLM_MAX_HISTORY_CHARS: ${LLM_MAX_HISTORY_CHARS:-24000}
+      LLM_MAX_RESULT_CHARS: ${LLM_MAX_RESULT_CHARS:-10000}
+      LLM_INPUT_USD_PER_MILLION: ${LLM_INPUT_USD_PER_MILLION:-}
+      LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
+    networks: [backend, inference]
+    depends_on:
+      traefik: { condition: service_healthy }
+      ollama: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:0.40.19
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    networks: [inference]
+    volumes: [ollama-models:/root/.ollama]
+    # No ports are published: only llm-client shares this inference network.
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  mcp-server:
+    build: { context: ., dockerfile: integrations/Dockerfile }
+    command: [node, integrations/mcp-server/http-server.mjs]
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:8301:3000"]
+    environment:
+      <<: *integration-environment
+      SERVICE_NAME: mcp-server
+    networks: [backend]
+    depends_on:
+      traefik: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  a2a-producer:
+    build: { context: ., dockerfile: integrations/Dockerfile }
+    command: [node, integrations/a2a-producer/server.mjs]
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:8302:3000"]
+    environment:
+      <<: *integration-environment
+      SERVICE_NAME: a2a-producer
+      CONSUMER_URL: http://a2a-consumer:3000
+    networks: [backend]
+    depends_on:
+      traefik: { condition: service_healthy }
+      a2a-consumer: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  a2a-consumer:
+    build: { context: ., dockerfile: integrations/Dockerfile }
+    command: [node, integrations/a2a-consumer/server.mjs]
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:8303:3000"]
+    environment:
+      <<: *integration-environment
+      SERVICE_NAME: a2a-consumer
+    networks: [backend]
+    depends_on:
+      traefik: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  inference:
+  backend:
+    name: ${COMPOSE_PROJECT_NAME:-budgetflow-lab4}-backend
+volumes:
+  ollama-models:
+  postgres-data:
+  rabbitmq-data:

@@ -1,0 +1,43 @@
+{
+  "name": "budgetflow-lab4",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "services/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.mjs",
+    "demo": "node scripts/demo.mjs",
+    "test:scale": "node scripts/scale.mjs",
+    "test:resilience": "node scripts/resilience.mjs",
+    "test:saga": "node --test --test-concurrency=1 tests/saga/*.test.mjs",
+    "test:lab4:unit": "node --test tests/lab4/unit/*.test.mjs",
+    "test:lab4:integration": "node --test --test-concurrency=1 tests/lab4/integration/*.test.mjs",
+    "test:lab4:live": "node --test tests/lab4/live/*.test.mjs",
+    "test:lab4:ollama": "node --test --test-concurrency=1 tests/lab4/ollama/*.test.mjs",
+    "test:lab4:recovery": "node --test tests/lab4/recovery.test.mjs",
+    "start:llm": "node --env-file=.env integrations/llm-client/server.mjs",
+    "start:mcp": "node --env-file=.env integrations/mcp-server/http-server.mjs",
+    "start:mcp:stdio": "node --env-file=.env integrations/mcp-server/stdio.mjs",
+    "start:producer": "node --env-file=.env integrations/a2a-producer/server.mjs",
+    "start:consumer": "node --env-file=.env integrations/a2a-consumer/server.mjs"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "express": "5.1.0",
+    "openai": "7.65.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/inspector": "2.17.0"
+  }
+}
