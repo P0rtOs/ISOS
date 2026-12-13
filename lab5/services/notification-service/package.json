@@ -1,0 +1,1 @@
+{"name":"@budgetflow/notification-service","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node src/index.mjs"},"dependencies":{"express":"5.1.0","pg":"8.16.3","amqplib":"0.10.9"}}

@@ -1,0 +1,183 @@
+{
+  "info": {
+    "name": "BudgetFlow LR3 SAGA",
+    "description": "Set failureMode to none, reject or timeout. Run create requests in order; repeat status and projection reads until the SAGA reaches succeeded or compensated. A compensated source GET correctly returns 404.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "failureMode",
+      "value": "reject"
+    },
+    {
+      "key": "sagaUserId",
+      "value": ""
+    },
+    {
+      "key": "sagaId",
+      "value": ""
+    },
+    {
+      "key": "sagaTransactionId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Create isolated SAGA user",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/users",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"LR3 SAGA Demo\",\n  \"email\": \"saga-{{$guid}}@example.com\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created',()=>pm.response.to.have.status(201));",
+              "if(pm.response.code===201) pm.collectionVariables.set('sagaUserId',pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Create budget 1000 UAH",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/budgets",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{sagaUserId}}\",\n  \"month\": \"2026-10\",\n  \"totalLimit\": \"1000.00\",\n  \"currency\": \"UAH\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "03 Create original expense 100 UAH",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/transactions",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{sagaUserId}}\",\n  \"type\": \"expense\",\n  \"amount\": \"100.00\",\n  \"currency\": \"UAH\",\n  \"categoryId\": \"food\",\n  \"date\": \"2026-10-27\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "04 Start SAGA 850 UAH",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/transactions/sagas",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{sagaUserId}}\",\n  \"type\": \"expense\",\n  \"amount\": \"850.00\",\n  \"currency\": \"UAH\",\n  \"categoryId\": \"food\",\n  \"date\": \"2026-10-27\",\n  \"failureMode\": \"{{failureMode}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepted for asynchronous processing',()=>pm.response.to.have.status(202));",
+              "if(pm.response.code===202){const s=pm.response.json();pm.collectionVariables.set('sagaId',s.sagaId);pm.collectionVariables.set('sagaTransactionId',s.transactionId);}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Poll SAGA until succeeded or compensated",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/transactions/sagas/{{sagaId}}",
+        "header": []
+      }
+    },
+    {
+      "name": "06 Budget after convergence",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/budgets/{{sagaUserId}}/2026-10",
+        "header": []
+      }
+    },
+    {
+      "name": "07 Analytics after convergence",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/analytics/summary?userId={{sagaUserId}}&month=2026-10",
+        "header": []
+      }
+    },
+    {
+      "name": "08 Source transaction 404 after compensation",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/transactions/{{sagaTransactionId}}",
+        "header": []
+      }
+    },
+    {
+      "name": "09 Original expense remains in the list",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/transactions?userId={{sagaUserId}}",
+        "header": []
+      }
+    }
+  ]
+}
