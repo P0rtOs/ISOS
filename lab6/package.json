@@ -1,0 +1,42 @@
+{
+  "name": "budgetflow-lab6-observability",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "services/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.mjs",
+    "demo": "node scripts/demo.mjs",
+    "test:scale": "node scripts/scale.mjs",
+    "test:resilience": "node scripts/resilience.mjs",
+    "test:saga": "node --test --test-concurrency=1 tests/saga/*.test.mjs",
+    "test:security:unit": "node --test tests/security/*.unit.test.mjs",
+    "test:security": "node --test --test-concurrency=1 tests/security/*.integration.test.mjs",
+    "test:browser": "node --test --test-concurrency=1 tests/security/*.browser.test.mjs",
+    "test:observability": "node --test tests/observability/*.test.mjs",
+    "test:observability:live": "node scripts/observability/acceptance.mjs",
+    "test:grafana": "node scripts/observability/grafana.mjs",
+    "demo:n8n:local": "node scripts/observability/n8n-local.mjs",
+    "test:n8n:local": "node scripts/observability/n8n-acceptance.mjs",
+    "test:alerts": "node scripts/observability/scenarios.mjs all",
+    "test:config": "node scripts/observability/validate.mjs",
+    "demo:traffic": "node scripts/observability/traffic.mjs"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "jose": "6.3.1",
+    "prom-client": "15.1.3",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "yaml": "2.8.2"
+  }
+}

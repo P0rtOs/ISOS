@@ -1,0 +1,350 @@
+{
+  "name": "BudgetFlow alerts - local Jira acceptance",
+  "active": false,
+  "nodes": [
+    {
+      "id": "1",
+      "name": "Alertmanager",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "budgetflow-alerts",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "budgetflow-alerts"
+    },
+    {
+      "id": "2",
+      "name": "Settings and alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const settings = { jiraUrl: 'http://jira-mock:3000', projectKey: 'BFTEST', issueType: 'Task' };\nconst body = $input.first().json.body;\nif (!body || !Array.isArray(body.alerts)) throw new Error('Expected Alertmanager alerts[]');\nreturn body.alerts.map(alert => ({ json: { ...settings, alert }, pairedItem: { item: 0 } }));"
+      }
+    },
+    {
+      "id": "3",
+      "name": "Claim incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "url": "http://incident-store:3000/claim",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}"
+      }
+    },
+    {
+      "id": "4",
+      "name": "Needs Jira",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "claimed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5",
+      "name": "Find existing Jira issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.jiraUrl + '/rest/api/3/search/jql' }}",
+        "options": {
+          "timeout": 30000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "jql",
+              "value": "={{ 'project = \"' + $json.projectKey + '\" AND labels = \"' + $json.dedupLabel + '\"' }}"
+            },
+            {
+              "name": "maxResults",
+              "value": "1"
+            },
+            {
+              "name": "fields",
+              "value": "key"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6",
+      "name": "Issue exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition",
+              "leftValue": "={{ $json.issues.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7",
+      "name": "Create Jira issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $('Claim incident').item.json.jiraUrl + '/rest/api/2/issue' }}",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Claim incident').item.json.ticket }}"
+      }
+    },
+    {
+      "id": "8",
+      "name": "Remember created issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "url": "http://incident-store:3000/complete",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { key: $('Claim incident').item.json.key, lease: $('Claim incident').item.json.lease, ticketKey: $json.key } }}"
+      }
+    },
+    {
+      "id": "9",
+      "name": "Remember existing issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "url": "http://incident-store:3000/complete",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { key: $('Claim incident').item.json.key, lease: $('Claim incident').item.json.lease, ticketKey: $json.issues[0].key } }}"
+      }
+    },
+    {
+      "id": "10",
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all();"
+      }
+    }
+  ],
+  "connections": {
+    "Alertmanager": {
+      "main": [
+        [
+          {
+            "node": "Settings and alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings and alerts": {
+      "main": [
+        [
+          {
+            "node": "Claim incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim incident": {
+      "main": [
+        [
+          {
+            "node": "Needs Jira",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Jira": {
+      "main": [
+        [
+          {
+            "node": "Find existing Jira issue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find existing Jira issue": {
+      "main": [
+        [
+          {
+            "node": "Issue exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Issue exists": {
+      "main": [
+        [
+          {
+            "node": "Remember existing issue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Jira issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Jira issue": {
+      "main": [
+        [
+          {
+            "node": "Remember created issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember created issue": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember existing issue": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "executionTimeout": 110
+  },
+  "id": "budgetflow-local"
+}

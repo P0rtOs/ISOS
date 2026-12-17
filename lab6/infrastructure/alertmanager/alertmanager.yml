@@ -1,0 +1,16 @@
+global:
+  resolve_timeout: 1m
+route:
+  receiver: n8n
+  group_by: [alertname, component]
+  group_wait: 5s
+  group_interval: 10s
+  repeat_interval: 2m
+receivers:
+  - name: n8n
+    webhook_configs:
+      - url: http://n8n:5678/webhook/budgetflow-alerts
+        send_resolved: true
+        max_alerts: 0
+        http_config:
+          follow_redirects: false

@@ -1,0 +1,30 @@
+groups:
+  - name: budgetflow
+    rules:
+      - alert: BudgetFlowNodeDown
+        expr: budgetflow_expected_instances - on(service) (sum by(service) (up{service=~".+-service"} == bool 1) or on(service) (budgetflow_expected_instances * 0)) > 0
+        for: 20s
+        labels:
+          severity: critical
+          component: '{{ $labels.service }}'
+        annotations:
+          summary: 'BudgetFlow: insufficient healthy instances of {{ $labels.service }}'
+          description: 'At least {{ $value }} expected instances are unavailable, including targets removed by DNS discovery.'
+      - alert: BudgetFlowHighP99Latency
+        expr: (histogram_quantile(0.99, sum by(service,le) (rate(budgetflow_http_request_duration_seconds_bucket[1m]))) > 0.5) and on(service) (sum by(service) (rate(budgetflow_http_request_duration_seconds_count[1m])) > 0.5)
+        for: 20s
+        labels:
+          severity: warning
+          component: '{{ $labels.service }}'
+        annotations:
+          summary: 'BudgetFlow: high p99 on {{ $labels.service }}'
+          description: 'Business HTTP p99 exceeds 0.5 seconds with more than 0.5 completed requests per second.'
+      - alert: BudgetFlowAnalyticsProjectionLag
+        expr: (budgetflow_analytics_projection_lag_seconds > 15) and on(job,instance) (budgetflow_projection_lag_collection_success == 1)
+        for: 10s
+        labels:
+          severity: warning
+          component: analytics-service
+        annotations:
+          summary: 'BudgetFlow: analytics projection is behind'
+          description: 'The oldest unapplied transaction event is {{ $value }} seconds old; threshold is 15 seconds.'

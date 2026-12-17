@@ -1,0 +1,363 @@
+name: ${COMPOSE_PROJECT_NAME:-budgetflow-lab6-observability}
+
+x-node: &node
+  restart: unless-stopped
+  init: true
+  networks: [backend]
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+    keycloak: { condition: service_healthy }
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 5s
+    timeout: 4s
+    retries: 20
+    start_period: 15s
+
+x-environment: &environment
+  NODE_ENV: production
+  PORT: "3000"
+  OIDC_ISSUER: http://localhost:8481/realms/budgetflow-lab5
+  OIDC_INTERNAL_ORIGIN: http://keycloak:8080
+  PGHOST: postgres
+  PGPORT: "5432"
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:?Run scripts/setup.ps1}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run scripts/setup.ps1}
+
+services:
+  traefik:
+    image: traefik:v3.7.16
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - "--providers.docker.constraints=Label(`com.docker.compose.project`, `budgetflow-lab6-observability`)"
+      - --providers.docker.network=${COMPOSE_PROJECT_NAME:-budgetflow-lab6-observability}-backend
+      - --entrypoints.web.address=:80
+      - --api.dashboard=true
+      - --api.insecure=true
+      - --ping=true
+      - --accesslog=true
+      - --accesslog.format=json
+      - --log.format=json
+      - --entrypoints.metrics.address=:9100
+      - --metrics.prometheus=true
+      - --metrics.prometheus.entrypoint=metrics
+      - --accesslog.fields.defaultmode=drop
+      - --accesslog.fields.names.RequestMethod=keep
+      - --accesslog.fields.names.DownstreamStatus=keep
+      - --accesslog.fields.names.Duration=keep
+      - --accesslog.fields.names.ServiceName=keep
+    ports:
+      - 127.0.0.1:${GATEWAY_PORT:-8480}:80
+      - 127.0.0.1:${TRAEFIK_DASHBOARD_PORT:-8484}:8080
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD, traefik, healthcheck, --ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres:
+    image: postgres:17.11-alpine3.23
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup.ps1}
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD:?Run scripts/setup.ps1}
+      TRANSACTIONS_DB_PASSWORD: ${TRANSACTIONS_DB_PASSWORD:?Run scripts/setup.ps1}
+      BUDGETS_DB_PASSWORD: ${BUDGETS_DB_PASSWORD:?Run scripts/setup.ps1}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Run scripts/setup.ps1}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?Run scripts/setup.ps1}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Run scripts/setup.ps1}
+      TRAINING_IDP_DB_PASSWORD: ${TRAINING_IDP_DB_PASSWORD:?Run scripts/setup.ps1}
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD:?Run scripts/setup.ps1}
+      INCIDENTS_DB_PASSWORD: ${INCIDENTS_DB_PASSWORD:?Run scripts/setup.ps1}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d postgres && psql -U postgres -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='notifications_db'\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:4.3.6-management-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Run scripts/setup.ps1}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run scripts/setup.ps1}
+    ports:
+      - 127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-8483}:15672
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  user-service:
+    <<: *node
+    build: { context: ., dockerfile: services/user-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: user-service
+      API_PREFIX: users
+      PGDATABASE: users_db
+      PGUSER: users_app
+      PGPASSWORD: ${USERS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.users.rule: PathPrefix(`/api/users`)
+      traefik.http.routers.users.entrypoints: web
+      traefik.http.services.users.loadbalancer.server.port: "3000"
+      traefik.http.services.users.loadbalancer.healthcheck.path: /health
+
+  transaction-service:
+    <<: *node
+    build: { context: ., dockerfile: services/transaction-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: transaction-service
+      API_PREFIX: transactions
+      PGDATABASE: transactions_db
+      PGUSER: transactions_app
+      PGPASSWORD: ${TRANSACTIONS_DB_PASSWORD}
+      USER_SERVICE_URL: http://user-service:3000
+      USER_SERVICE_TIMEOUT_MS: "3000"
+      TRANSACTION_OIDC_SECRET: ${TRANSACTION_OIDC_SECRET}
+      SAGA_TIMEOUT_MS: ${SAGA_TIMEOUT_MS:-15000}
+      OBSERVABILITY_DEMO_ENABLED: ${OBSERVABILITY_DEMO_ENABLED:-false}
+      SAGA_DEMO_FAILURES_ENABLED: ${SAGA_DEMO_FAILURES_ENABLED:-true}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.transactions.rule: PathPrefix(`/api/transactions`) || PathPrefix(`/api/categories`)
+      traefik.http.routers.transactions.entrypoints: web
+      traefik.http.services.transactions.loadbalancer.server.port: "3000"
+      traefik.http.services.transactions.loadbalancer.healthcheck.path: /health
+
+  budget-service:
+    <<: *node
+    build: { context: ., dockerfile: services/budget-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: budget-service
+      API_PREFIX: budgets
+      PGDATABASE: budgets_db
+      PGUSER: budgets_app
+      PGPASSWORD: ${BUDGETS_DB_PASSWORD}
+      SAGA_DEMO_FAILURES_ENABLED: ${SAGA_DEMO_FAILURES_ENABLED:-true}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.budgets.rule: PathPrefix(`/api/budgets`)
+      traefik.http.routers.budgets.entrypoints: web
+      traefik.http.services.budgets.loadbalancer.server.port: "3000"
+      traefik.http.services.budgets.loadbalancer.healthcheck.path: /health
+
+  analytics-service:
+    <<: *node
+    build: { context: ., dockerfile: services/analytics-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: analytics-service
+      API_PREFIX: analytics
+      PGDATABASE: analytics_db
+      PGUSER: analytics_app
+      PGPASSWORD: ${ANALYTICS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.analytics.rule: PathPrefix(`/api/analytics`)
+      traefik.http.routers.analytics.entrypoints: web
+      traefik.http.services.analytics.loadbalancer.server.port: "3000"
+      traefik.http.services.analytics.loadbalancer.healthcheck.path: /health
+
+  notification-service:
+    <<: *node
+    build: { context: ., dockerfile: services/notification-service/Dockerfile }
+    environment:
+      <<: *environment
+      SERVICE_NAME: notification-service
+      API_PREFIX: notifications
+      PGDATABASE: notifications_db
+      PGUSER: notifications_app
+      PGPASSWORD: ${NOTIFICATIONS_DB_PASSWORD}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.notifications.rule: PathPrefix(`/api/notifications`)
+      traefik.http.routers.notifications.entrypoints: web
+      traefik.http.services.notifications.loadbalancer.server.port: "3000"
+      traefik.http.services.notifications.loadbalancer.healthcheck.path: /health
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: [start-dev, --import-realm]
+    restart: unless-stopped
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: keycloak_app
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: http://localhost:8481
+      KC_HEALTH_ENABLED: "true"
+    ports: ["127.0.0.1:8481:8080"]
+    volumes: [keycloak-data:/opt/keycloak/data, ./.runtime/keycloak:/opt/keycloak/data/import:ro]
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; read -r status <&3; [[ $$status == *' 200 '* ]]"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  training-idp:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: [start-dev, --import-realm]
+    restart: unless-stopped
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/training_idp_db
+      KC_DB_USERNAME: training_idp_app
+      KC_DB_PASSWORD: ${TRAINING_IDP_DB_PASSWORD}
+      KC_HOSTNAME: http://localhost:8485
+      KC_HEALTH_ENABLED: "true"
+    ports: ["127.0.0.1:8485:8080"]
+    volumes: [training-idp-data:/opt/keycloak/data, ./.runtime/training-idp:/opt/keycloak/data/import:ro]
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; read -r status <&3; [[ $$status == *' 200 '* ]]"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  demo-ui:
+    build: { context: ., dockerfile: web/Dockerfile }
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: demo-ui
+      OIDC_ISSUER: http://localhost:8481/realms/budgetflow-lab5
+      OIDC_INTERNAL_ORIGIN: http://keycloak:8080
+      BUDGETFLOW_BASE_URL: http://traefik
+    ports: ["127.0.0.1:8482:3000"]
+    networks: [backend]
+    depends_on:
+      keycloak: { condition: service_healthy }
+      traefik: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  projection-exporter:
+    build: { context: ., dockerfile: infrastructure/monitoring/Dockerfile }
+    restart: unless-stopped
+    environment:
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD}
+      EXPECTED_TRANSACTION_INSTANCES: ${EXPECTED_TRANSACTION_INSTANCES:-3}
+    networks: [backend]
+    depends_on:
+      transaction-service: { condition: service_healthy }
+      analytics-service: { condition: service_healthy }
+
+  incident-store:
+    build: { context: ., dockerfile: infrastructure/monitoring/Dockerfile }
+    command: [node, infrastructure/monitoring/incidents-server.mjs]
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: incidents_app
+      PGDATABASE: incidents_db
+      PGPASSWORD: ${INCIDENTS_DB_PASSWORD}
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d, --web.external-url=http://localhost:8490]
+    restart: unless-stopped
+    ports: ["127.0.0.1:8490:9090"]
+    volumes: [./infrastructure/prometheus:/etc/prometheus:ro, prometheus-data:/prometheus]
+    networks: [backend]
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, --web.external-url=http://localhost:8492]
+    restart: unless-stopped
+    ports: ["127.0.0.1:8492:9093"]
+    volumes: [./infrastructure/alertmanager:/etc/alertmanager:ro, alertmanager-data:/alertmanager]
+    networks: [backend]
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:8491:3000"]
+    volumes: [./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro, ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro, grafana-data:/var/lib/grafana]
+    networks: [backend]
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:3.6.4
+    restart: unless-stopped
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:8493
+      N8N_WEBHOOK_URL: http://localhost:8493/
+      N8N_SECURE_COOKIE: "false"
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_CONCURRENCY_PRODUCTION_LIMIT: "1"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: all
+      GENERIC_TIMEZONE: Europe/Kyiv
+    ports: ["127.0.0.1:8493:5678"]
+    volumes: [n8n-data:/home/node/.n8n, ./infrastructure/n8n:/imports:ro]
+    networks: [backend]
+    depends_on: [incident-store]
+
+  jira-mock:
+    profiles: [acceptance]
+    build: { context: ., dockerfile: infrastructure/monitoring/Dockerfile }
+    command: [node, infrastructure/monitoring/jira-mock.mjs]
+    user: node
+    ports: ["127.0.0.1:8494:3000"]
+    volumes: [jira-mock-data:/data]
+    networks: [backend]
+
+networks:
+  backend:
+    name: ${COMPOSE_PROJECT_NAME:-budgetflow-lab6-observability}-backend
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  keycloak-data:
+  training-idp-data:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+  n8n-data:
+  jira-mock-data:

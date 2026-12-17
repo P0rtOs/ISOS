@@ -1,0 +1,604 @@
+{
+  "uid": "budgetflow-lab6",
+  "title": "BudgetFlow Lab 6",
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": false,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "tags": [
+    "BudgetFlow",
+    "Lab6"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "budgetflow-prometheus"
+        },
+        "query": "label_values(up{service=~\".+-service\"}, service)",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+-service",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "budgetflow-prometheus"
+        },
+        "query": "label_values(up{service=~\"$service\"}, instance)",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Service availability",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bool",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{service=~\"$service\",instance=~\"$instance\"}",
+          "legendFormat": "{{service}} {{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Healthy / expected instances",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(service)(up{service=~\"$service\"} == bool 1) or on(service) (budgetflow_expected_instances{service=~\"$service\"} * 0)",
+          "legendFormat": "{{service}} healthy",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "budgetflow_expected_instances{service=~\"$service\"}",
+          "legendFormat": "{{service}} expected",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "HTTP latency p50 / p95 / p99 (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by(service,le)(rate(budgetflow_http_request_duration_seconds_bucket{service=~\"$service\",instance=~\"$instance\"}[1m])))",
+          "legendFormat": "{{service}} p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by(service,le)(rate(budgetflow_http_request_duration_seconds_bucket{service=~\"$service\",instance=~\"$instance\"}[1m])))",
+          "legendFormat": "{{service}} p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by(service,le)(rate(budgetflow_http_request_duration_seconds_bucket{service=~\"$service\",instance=~\"$instance\"}[1m])))",
+          "legendFormat": "{{service}} p99",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Business requests per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\"}[1m]))",
+          "legendFormat": "{{service}} {{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "HTTP error fractions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\",status_class=\"5xx\"}[1m])) or on(service) (sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\"}[1m])) * 0)) / sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\"}[1m]))",
+          "legendFormat": "{{service}} 5xx",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "(sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\",status_class=\"4xx\"}[1m])) or on(service) (sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\"}[1m])) * 0)) / sum by(service)(rate(budgetflow_http_requests_total{service=~\"$service\",instance=~\"$instance\"}[1m]))",
+          "legendFormat": "{{service}} 4xx",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Навантаження між екземплярами Transaction Service",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(instance,instance_id)(rate(budgetflow_http_requests_total{service=\"transaction-service\"}[1m]))",
+          "legendFormat": "{{instance_id}} ({{instance}})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Відставання аналітичної проєкції (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(budgetflow_analytics_projection_lag_seconds and on(job,instance) (budgetflow_projection_lag_collection_success == 1))",
+          "legendFormat": "Oldest unapplied event",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Lag collection: 1 known / 0 unknown",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bool",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "budgetflow_projection_lag_collection_success",
+          "legendFormat": "Collector status",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Traefik requests per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(service)(rate(traefik_service_requests_total[1m]))",
+          "legendFormat": "{{service}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Active alerts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "budgetflow-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ALERTS{alertname=~\"BudgetFlow.+\",alertstate=\"firing\"}",
+          "legendFormat": "{{alertname}} {{component}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "budgetflow-prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}

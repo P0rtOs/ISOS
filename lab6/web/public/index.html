@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BudgetFlow · Безпека API</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><p class="eyebrow">Сервіс-орієнтована архітектура · ЛР5</p><h1>BudgetFlow <span>Безпека API</span></h1>
+<p>Локальний Keycloak · Authorization Code + PKCE · Перевірка прав доступу</p>
+<section id="anonymous"><h2>Увійти до BudgetFlow</h2><p>Viewer може читати власні дані. Editor також може створювати фінансові операції.</p>
+<a class="button" href="/auth/login" id="login">Login</a> <a class="button secondary" href="/auth/login?provider=local-oidc" id="broker-login">Вхід через локальний IdP</a></section>
+<section id="authenticated" hidden><h2 id="welcome"></h2><p class="badge">OIDC-сесію підтверджено · токени зберігаються на сервері</p>
+<button id="load">Захищені дані</button> <button id="expense">Створити витрату 250 грн</button> <button id="logout" class="secondary">Logout</button>
+<h3>Перевірені claims</h3><pre id="claims"></pre><h3>Відповідь BudgetFlow</h3><pre id="result">Натисніть «Захищені дані».</pre></section>
+<section><h2>CORS</h2><p>Дозволені Origin: https://cad.kpi.ua та http://localhost:8482. CORS не замінює JWT.</p><button id="cors" class="secondary">Перевірити CORS у браузері</button><pre id="cors-result"></pre></section>
+<p id="status" role="status"></p><footer>Локальне HTTP-середовище. Для реального розгортання потрібен HTTPS.</footer></main><script type="module" src="/app.mjs"></script></body></html>

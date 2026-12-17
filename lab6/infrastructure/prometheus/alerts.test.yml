@@ -1,0 +1,91 @@
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'budgetflow_expected_instances{service="transaction-service",job="projection-exporter",instance="projection-exporter:3000"}'
+        values: '3+0x30'
+      - series: 'up{service="transaction-service",instance="a"}'
+        values: '1+0x30'
+      - series: 'up{service="transaction-service",instance="b"}'
+        values: '1+0x30'
+      - series: 'up{service="transaction-service",instance="c"}'
+        values: '1 1 stale _ _ _ _ _ _ _ _ _ 1+0x18'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: BudgetFlowNodeDown
+        exp_alerts:
+          - exp_labels: { service: transaction-service, severity: critical, component: transaction-service }
+            exp_annotations:
+              summary: 'BudgetFlow: insufficient healthy instances of transaction-service'
+              description: 'At least 1 expected instances are unavailable, including targets removed by DNS discovery.'
+      - eval_time: 80s
+        alertname: BudgetFlowNodeDown
+        exp_alerts: []
+  - interval: 5s
+    input_series:
+      - series: 'budgetflow_expected_instances{service="analytics-service"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: BudgetFlowNodeDown
+        exp_alerts:
+          - exp_labels: { service: analytics-service, severity: critical, component: analytics-service }
+            exp_annotations:
+              summary: 'BudgetFlow: insufficient healthy instances of analytics-service'
+              description: 'At least 1 expected instances are unavailable, including targets removed by DNS discovery.'
+  - interval: 5s
+    input_series:
+      - series: 'budgetflow_analytics_projection_lag_seconds{job="projection-exporter",instance="projection-exporter:3000"}'
+        values: '0 20+0x10 0+0x10'
+      - series: 'budgetflow_projection_lag_collection_success{job="projection-exporter",instance="projection-exporter:3000"}'
+        values: '1+0x22'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: BudgetFlowAnalyticsProjectionLag
+        exp_alerts:
+          - exp_labels: { job: projection-exporter, instance: 'projection-exporter:3000', severity: warning, component: analytics-service }
+            exp_annotations:
+              summary: 'BudgetFlow: analytics projection is behind'
+              description: 'The oldest unapplied transaction event is 20 seconds old; threshold is 15 seconds.'
+      - eval_time: 80s
+        alertname: BudgetFlowAnalyticsProjectionLag
+        exp_alerts: []
+  - interval: 5s
+    input_series:
+      - series: 'budgetflow_analytics_projection_lag_seconds{job="projection-exporter",instance="projection-exporter:3000"}'
+        values: '100+0x20'
+      - series: 'budgetflow_projection_lag_collection_success{job="projection-exporter",instance="projection-exporter:3000"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: BudgetFlowAnalyticsProjectionLag
+        exp_alerts: []
+  - interval: 5s
+    input_series:
+      - series: 'budgetflow_http_request_duration_seconds_bucket{service="transaction-service",le="0.5"}'
+        values: '0+0x24'
+      - series: 'budgetflow_http_request_duration_seconds_bucket{service="transaction-service",le="1"}'
+        values: '0+5x24'
+      - series: 'budgetflow_http_request_duration_seconds_bucket{service="transaction-service",le="+Inf"}'
+        values: '0+5x24'
+      - series: 'budgetflow_http_request_duration_seconds_count{service="transaction-service"}'
+        values: '0+5x24'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: BudgetFlowHighP99Latency
+        exp_alerts:
+          - exp_labels: { service: transaction-service, severity: warning, component: transaction-service }
+            exp_annotations:
+              summary: 'BudgetFlow: high p99 on transaction-service'
+              description: 'Business HTTP p99 exceeds 0.5 seconds with more than 0.5 completed requests per second.'
+  - interval: 5s
+    input_series:
+      - series: 'budgetflow_http_request_duration_seconds_bucket{service="transaction-service",le="+Inf"}'
+        values: '0+0x24'
+      - series: 'budgetflow_http_request_duration_seconds_count{service="transaction-service"}'
+        values: '0+0x24'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: BudgetFlowHighP99Latency
+        exp_alerts: []
